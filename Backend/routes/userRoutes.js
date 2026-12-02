@@ -1,5 +1,6 @@
 const express = require('express');
 const User = require('../models/user');
+const jwt = require('jsonwebtoken'); // Add this line
 const { protect, admin } = require('../middleware/authMiddleware');
 
 const router = express.Router();

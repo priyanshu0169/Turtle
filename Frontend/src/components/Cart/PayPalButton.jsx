@@ -3,13 +3,14 @@ import { PayPalButtons, PayPalScriptProvider } from "@paypal/react-paypal-js";
 
 const PayPalButton = ({amount, onSuccess, onError}) => { 
   const initialOptions = {
-    "client-id": "AeqO-cI7N60S4MVht11Cvg1T9-EG_igd_95D511BYDeryVWWcdki3zbML2hD-TFp5cQc2ha0TGRz5Djk",
+    clientId: import.meta.env.VITE_PAYPAL_CLIENT_ID,
     currency: "USD",
     intent: "capture",
   };
 
   return (
     <PayPalScriptProvider options={initialOptions}>
+      <div onClick={(e) => e.preventDefault()}>
       <PayPalButtons
         style={{ 
           layout: "vertical",
@@ -23,12 +24,12 @@ const PayPalButton = ({amount, onSuccess, onError}) => {
               {
                 amount: { 
                   currency_code: "USD",
-                  value: amount.toFixed(2) // Ensure 2 decimal places
+                  value: amount.toFixed(2)
                 },
               }
             ],
             application_context: {
-              shipping_preference: "NO_SHIPPING" // Since you're collecting shipping separately
+              shipping_preference: "NO_SHIPPING"
             }
           });
         }}
@@ -50,6 +51,7 @@ const PayPalButton = ({amount, onSuccess, onError}) => {
           console.log("PayPal payment cancelled by user");
         }}
       />
+      </div>
     </PayPalScriptProvider>
   );
 }

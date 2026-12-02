@@ -270,6 +270,7 @@ const Checkout = () => {
                         <p className='text-sm text-gray-600 mb-4'>
                             Amount to pay: ${Number(cart.totalPrice).toFixed(2)}
                         </p>
+                        <div onClick={(e) => e.stopPropagation()}>
                         <PayPalButton 
                         amount={Number(cart.totalPrice)}  
                         onSuccess={handlePaymentSuccess}
@@ -278,6 +279,7 @@ const Checkout = () => {
                             toast.error("Payment failed. Please try again.");
                         }}
                         />
+                        </div>
                      </div>
                     )}
                 </div>
