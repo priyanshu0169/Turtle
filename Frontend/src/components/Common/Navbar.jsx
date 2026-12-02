@@ -11,7 +11,6 @@ import CartContents from "../Cart/CartContents";
 const Navbar = () => {
 
   const [drawerOpen, setDrawerOpen] = React.useState(false);
-  const [navDrawerOpen, setNavDrawerOpen] = React.useState(false);  
   const {cart} = useSelector((state) => state.cart);
   const {user} = useSelector((state) => state.auth);
 

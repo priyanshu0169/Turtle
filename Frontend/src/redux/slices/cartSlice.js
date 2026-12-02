@@ -14,6 +14,12 @@ const saveCartToStorage = (cart) => {
     localStorage.setItem('cart', JSON.stringify(cart));
 };
 
+// Signed-in shoppers are identified by their token; the API ignores a bare userId.
+const authHeaders = () => {
+    const token = localStorage.getItem('userToken');
+    return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
 // Fetch cart for a user or guest
 export const fetchCart = createAsyncThunk(
     "cart/fetchCart",
@@ -22,7 +28,8 @@ export const fetchCart = createAsyncThunk(
             const response = await axios.get(
                 `${import.meta.env.VITE_BACKEND_URL}/api/cart`,
                 {
-                    params: { userId, guestId }
+                    params: { userId, guestId },
+                    headers: authHeaders(),
                 }
             );
             return response.data;
@@ -39,7 +46,8 @@ export const addToCart = createAsyncThunk(
         try {
             const response = await axios.post(
                 `${import.meta.env.VITE_BACKEND_URL}/api/cart`,
-                { userId, guestId, productId, quantity, size, color }
+                { userId, guestId, productId, quantity, size, color },
+                { headers: authHeaders() }
             );
             return response.data;
         } catch (error) {
@@ -55,7 +63,8 @@ export const updateCartItemQuantity = createAsyncThunk(
         try {
             const response = await axios.put(
                 `${import.meta.env.VITE_BACKEND_URL}/api/cart`,
-                { productId, quantity, guestId, userId, size, color }
+                { productId, quantity, guestId, userId, size, color },
+                { headers: authHeaders() }
             );
             return response.data;
         } catch (error) {
@@ -73,6 +82,7 @@ export const removeFromCart = createAsyncThunk(
                 `${import.meta.env.VITE_BACKEND_URL}/api/cart`,
                 {
                     data: { productId, guestId, userId, size, color },
+                    headers: authHeaders(),
                 }
             );
             return response.data;

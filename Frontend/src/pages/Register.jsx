@@ -13,7 +13,7 @@ const Register = () => {
     const dispatch = useDispatch();
     const navigate = useNavigate();
     const location = useLocation();
-    const { user, guestId, loading } = useSelector((state) => state.auth);
+    const { user, guestId } = useSelector((state) => state.auth);
     const { cart } = useSelector((state) => state.cart);
 
     // Get redirect parameter and check if its checkout or something else

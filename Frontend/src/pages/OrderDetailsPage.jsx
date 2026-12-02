@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react'
+import { useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
+import { fetchOrderDetails } from '../redux/slices/orderSlice';
 
 const OrderDetailsPage = () => {
     const { id } = useParams(); 
@@ -23,7 +25,7 @@ const OrderDetailsPage = () => {
             {/* Order Info: left content + right badges on sm+ */}
             <div className='flex flex-col sm:flex-row sm:items-center justify-between mb-4'>
               <div>
-                <h3 className='text-lg md:text-lg font-semibold mb-2'>Order ID: {orderDetails.id}</h3>
+                <h3 className='text-lg md:text-lg font-semibold mb-2'>Order ID: {orderDetails._id}</h3>
                 <p className='text-gray-600'>Order Date: {new Date(orderDetails.createdAt).toLocaleDateString()}</p>
               </div>
               <div className='flex flex-col sm:flex-row sm:space-x-3 mt-4 sm:mt-0'>

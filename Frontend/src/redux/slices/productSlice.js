@@ -70,7 +70,7 @@ async ({id, productData}) => {
 // Async thunk to fetch similar products
 export const fetchSimilarProducts = createAsyncThunk(
 "products/fetchSimilarProducts",
-async ({productId, category}) => {
+async ({productId}) => {
     const response = await axios.get(
     `${import.meta.env.VITE_BACKEND_URL}/api/products/similar/${productId}`
     );
