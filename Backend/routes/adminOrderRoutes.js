@@ -1,63 +1,66 @@
 const express = require('express');
 const Order = require('../models/Order');
 const { protect, admin } = require('../middleware/authMiddleware');
+const { validateIdParam } = require('../utils/validation');
+const { sendError } = require('../utils/http');
 
 const router = express.Router();
+router.param('id', validateIdParam);
+router.use(protect, admin);
+
+const STATUSES = ['Processing', 'Shipped', 'Delivered', 'Cancelled'];
 
 // @route GET /api/admin/orders
-// @desc Get all orders
+// @desc Get all orders, newest first
 // @access Private/Admin
-router.get('/', protect, admin, async (req, res) => {
+router.get('/', async (req, res) => {
     try {
         const orders = await Order.find({}).populate('user', 'name email').sort({ createdAt: -1 });
-        res.json(orders);
+        return res.json(orders);
     } catch (error) {
-        console.error('Error fetching all orders:', error);
-        res.status(500).json({ message: 'Server error' });
+        return sendError(res, error, 'Error fetching all orders');
     }
 });
 
-
-// @route UPDATE /api/admin/orders/:id
+// @route PUT /api/admin/orders/:id
 // @desc Update order status
 // @access Private/Admin
-router.put('/:id', protect, admin, async (req, res) => {
-try {
-    const order = await Order.findById(req.params.id).populate('user', 'name');
-    if (order) {
-        order.status = req.body.status || order.status;
-        order.isDelivered = req.body.status === "Delivered"  ? true : order.isDelivered ;
-        order.deliveredAt = req.body.status === "Delivered"  ? Date.now() : order.deliveredAt ;
+router.put('/:id', async (req, res) => {
+    const { status } = req.body || {};
+    if (status !== undefined && !STATUSES.includes(status)) {
+        return res.status(400).json({ message: `Status must be one of: ${STATUSES.join(', ')}` });
+    }
+
+    try {
+        const order = await Order.findById(req.params.id).populate('user', 'name');
+        if (!order) return res.status(404).json({ message: 'Order not found' });
+
+        order.status = status || order.status;
+        if (status === 'Delivered') {
+            order.isDelivered = true;
+            order.deliveredAt = Date.now();
+        }
 
         const updatedOrder = await order.save();
-        res.json({ message: 'Order updated successfully', order: updatedOrder });
-    } else {
-        res.status(404).json({ message: 'Order not found' });
+        return res.json({ message: 'Order updated successfully', order: updatedOrder });
+    } catch (error) {
+        return sendError(res, error, 'Error updating order');
     }
-} catch (error) {
-    console.error('Error updating order:', error);
-    res.status(500).json({ message: 'Server error' });
-}
 });
-
 
 // @route DELETE /api/admin/orders/:id
 // @desc Delete an order
 // @access Private/Admin
-router.delete('/:id', protect, admin, async (req, res) => {
+router.delete('/:id', async (req, res) => {
     try {
         const order = await Order.findById(req.params.id);
-        if (order) {
-            await order.deleteOne();
-            res.json({ message: 'Order deleted successfully' });
-        }
-        else {
-            res.status(404).json({ message: 'Order not found' });
-        }
+        if (!order) return res.status(404).json({ message: 'Order not found' });
+
+        await order.deleteOne();
+        return res.json({ message: 'Order deleted successfully' });
     } catch (error) {
-        console.error('Error deleting order:', error);
-        res.status(500).json({ message: 'Server error' });
+        return sendError(res, error, 'Error deleting order');
     }
 });
 
-module.exports = router;    
+module.exports = router;

@@ -40,7 +40,9 @@ const checkoutSchema = new mongoose.Schema({
     },
     checkoutItems: [checkoutItemSchema],
     shippingAddress: {
-        addressLine1: { type: String },
+        // Matches Order.shippingAddress and the field the storefront sends. This was
+        // `addressLine1`, which silently dropped the address so finalising always failed.
+        address: { type: String, required: true },
         city: { type: String, required: true },
         postalCode: { type: String, required: true },
         country: { type: String, required: true },

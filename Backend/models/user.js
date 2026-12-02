@@ -25,7 +25,14 @@ const userSchema = new mongoose.Schema({
         default: 'customer'
     }
 }, {
-    timestamps: true
+    timestamps: true,
+    // Never serialise the password hash, whichever route returns a user document.
+    toJSON: {
+        transform(doc, ret) {
+            delete ret.password;
+            return ret;
+        }
+    }
 });
 
 // Password hashing middleware  - To hash user passwords before saving to DB

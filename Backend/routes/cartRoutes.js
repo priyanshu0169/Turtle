@@ -1,43 +1,62 @@
 const express = require("express");
 const Cart = require("../models/Cart");
-const { protect } = require("../middleware/authMiddleware");
 const Product = require("../models/Products");
+const { protect, optionalAuth } = require("../middleware/authMiddleware");
+const { isObjectId, parseQuantity } = require("../utils/validation");
+const { sendError } = require("../utils/http");
 
 const router = express.Router();
 
-// Helper function to get cart by userId or guestId
-const getCart = async (userId, guestId) => {
-  if (userId) {
-    return await Cart.findOne({ user: userId });
-  } else if (guestId) {
-    return await Cart.findOne({ guestId });
+// Signed-in shoppers are identified by their token, never by a userId sent in the
+// request, so one customer cannot read or change another customer's cart.
+// Guests are identified by the guestId the storefront generates.
+function resolveOwner(req, res) {
+  const source = (req.method === "GET" ? req.query : req.body) || {};
+  const guestId = typeof source.guestId === "string" && source.guestId ? source.guestId : undefined;
+
+  if (req.user) return { userId: req.user._id, guestId };
+  if (source.userId) {
+    res.status(401).json({ message: "Sign in again to access your cart" });
+    return null;
   }
+  return { userId: undefined, guestId };
+}
+
+const getCart = async (userId, guestId) => {
+  if (userId) return Cart.findOne({ user: userId });
+  if (guestId) return Cart.findOne({ guestId });
   return null;
 };
 
+const sameLine = (item, productId, size, color) =>
+  item.productId.toString() === String(productId) &&
+  item.size === size &&
+  (item.color || "") === (color || "");
+
+const recalculateTotal = (cart) => {
+  cart.totalPrice = cart.products.reduce((acc, item) => acc + item.price * item.quantity, 0);
+};
+
 // @route POST /api/cart
-// @desc Add item to cart
-// @access Public
-router.post("/", async (req, res) => {
-  const { productId, quantity, size, color, guestId, userId } = req.body;
+// @desc Add item to cart (sets the quantity when the line already exists)
+// @access Public (guest) or Private (token)
+router.post("/", optionalAuth, async (req, res) => {
+  const owner = resolveOwner(req, res);
+  if (!owner) return undefined;
+  const { productId, quantity, size, color } = req.body || {};
+
+  if (!isObjectId(productId)) return res.status(400).json({ message: "Invalid product id" });
+  const qty = parseQuantity(quantity);
+  if (qty === null) return res.status(400).json({ message: "Quantity must be a whole number from 1 to 99" });
 
   try {
     const product = await Product.findById(productId);
-    if (!product) {
-      return res.status(404).json({ message: "Product not found" });
-    }
+    if (!product) return res.status(404).json({ message: "Product not found" });
 
-    let cart = await getCart(userId, guestId);
-    const qty = Number(quantity);
+    const cart = await getCart(owner.userId, owner.guestId);
 
     if (cart) {
-      const productIndex = cart.products.findIndex(
-        (p) =>
-          p.productId.toString() === productId &&
-          p.size === size &&
-          (p.color || "") === (color || "")
-      );
-
+      const productIndex = cart.products.findIndex((p) => sameLine(p, productId, size, color));
       if (productIndex > -1) {
         cart.products[productIndex].quantity = qty;
       } else {
@@ -51,20 +70,14 @@ router.post("/", async (req, res) => {
           quantity: qty,
         });
       }
-
-      cart.totalPrice = cart.products.reduce(
-        (acc, item) => acc + item.price * item.quantity,
-        0
-      );
-
+      recalculateTotal(cart);
       await cart.save();
       return res.status(200).json(cart);
     }
 
-    // Create new cart
     const newCart = await Cart.create({
-      user: userId || undefined,
-      guestId: guestId || `guest_${Date.now()}`,
+      user: owner.userId,
+      guestId: owner.guestId || `guest_${Date.now()}`,
       products: [
         {
           productId,
@@ -81,101 +94,79 @@ router.post("/", async (req, res) => {
 
     return res.status(201).json(newCart);
   } catch (error) {
-    console.error("Error adding to cart:", error);
-    res.status(500).json({ message: "Server error" });
+    return sendError(res, error, "Error adding to cart");
   }
 });
 
 // @route PUT /api/cart
-// @desc Update cart item quantity
-// @access Public
-router.put("/", async (req, res) => {
-  const { productId, quantity, size, color, guestId, userId } = req.body;
+// @desc Update cart item quantity (0 removes the line)
+// @access Public (guest) or Private (token)
+router.put("/", optionalAuth, async (req, res) => {
+  const owner = resolveOwner(req, res);
+  if (!owner) return undefined;
+  const { productId, quantity, size, color } = req.body || {};
+
+  const qty = parseQuantity(quantity, { min: 0 });
+  if (qty === null) return res.status(400).json({ message: "Quantity must be a whole number from 0 to 99" });
 
   try {
-    const cart = await getCart(userId, guestId);
+    const cart = await getCart(owner.userId, owner.guestId);
     if (!cart) return res.status(404).json({ message: "Cart not found" });
 
-    const productIndex = cart.products.findIndex(
-      (p) =>
-        p.productId.toString() === productId &&
-        p.size === size &&
-        (p.color || "") === (color || "")
-    );
+    const productIndex = cart.products.findIndex((p) => sameLine(p, productId, size, color));
+    if (productIndex === -1) return res.status(404).json({ message: "Product not found in cart" });
 
-    if (productIndex === -1) {
-      return res.status(404).json({ message: "Product not found in cart" });
-    }
-
-    if (quantity > 0) {
-      cart.products[productIndex].quantity = Number(quantity);
+    if (qty > 0) {
+      cart.products[productIndex].quantity = qty;
     } else {
       cart.products.splice(productIndex, 1);
     }
 
-    cart.totalPrice = cart.products.reduce(
-      (acc, item) => acc + item.price * item.quantity,
-      0
-    );
-
+    recalculateTotal(cart);
     await cart.save();
-    res.status(200).json(cart);
+    return res.status(200).json(cart);
   } catch (error) {
-    console.error("Error updating cart:", error);
-    res.status(500).json({ message: "Server error" });
+    return sendError(res, error, "Error updating cart");
   }
 });
 
 // @route DELETE /api/cart
 // @desc Remove product from cart
-// @access Public
-router.delete("/", async (req, res) => {
-  const { productId, size, color, guestId, userId } = req.body;
+// @access Public (guest) or Private (token)
+router.delete("/", optionalAuth, async (req, res) => {
+  const owner = resolveOwner(req, res);
+  if (!owner) return undefined;
+  const { productId, size, color } = req.body || {};
 
   try {
-    const cart = await getCart(userId, guestId);
+    const cart = await getCart(owner.userId, owner.guestId);
     if (!cart) return res.status(404).json({ message: "Cart not found" });
 
-    const productIndex = cart.products.findIndex(
-      (p) =>
-        p.productId.toString() === productId &&
-        p.size === size &&
-        (p.color || "") === (color || "")
-    );
-
-    if (productIndex === -1) {
-      return res.status(404).json({ message: "Product not found in cart" });
-    }
+    const productIndex = cart.products.findIndex((p) => sameLine(p, productId, size, color));
+    if (productIndex === -1) return res.status(404).json({ message: "Product not found in cart" });
 
     cart.products.splice(productIndex, 1);
-    cart.totalPrice = cart.products.reduce(
-      (acc, item) => acc + item.price * item.quantity,
-      0
-    );
-
+    recalculateTotal(cart);
     await cart.save();
-    res.status(200).json(cart);
+    return res.status(200).json(cart);
   } catch (error) {
-    console.error("Error removing from cart:", error);
-    res.status(500).json({ message: "Server error" });
+    return sendError(res, error, "Error removing from cart");
   }
 });
 
 // @route GET /api/cart
 // @desc Get cart
-// @access Public
-router.get("/", async (req, res) => {
-  const { userId, guestId } = req.query;
+// @access Public (guest) or Private (token)
+router.get("/", optionalAuth, async (req, res) => {
+  const owner = resolveOwner(req, res);
+  if (!owner) return undefined;
 
   try {
-    const cart = await getCart(userId, guestId);
-    if (!cart) {
-      return res.status(404).json({ message: "Cart not found" });
-    }
-    res.json(cart);
+    const cart = await getCart(owner.userId, owner.guestId);
+    if (!cart) return res.status(404).json({ message: "Cart not found" });
+    return res.json(cart);
   } catch (error) {
-    console.error("Error fetching cart:", error);
-    res.status(500).json({ message: "Server error" });
+    return sendError(res, error, "Error fetching cart");
   }
 });
 
@@ -183,30 +174,28 @@ router.get("/", async (req, res) => {
 // @desc Merge guest cart into user cart
 // @access Private
 router.post("/merge", protect, async (req, res) => {
-  const { guestId } = req.body;
-  const userId = req.user.id;
+  const { guestId } = req.body || {};
+  const userId = req.user._id;
 
   try {
-    const guestCart = await Cart.findOne({ guestId });
+    const guestCart = typeof guestId === "string" && guestId ? await Cart.findOne({ guestId }) : null;
     const userCart = await Cart.findOne({ user: userId });
 
-    if (!guestCart && userCart) {
-      return res.status(200).json(userCart);
-    }
+    if (!guestCart && userCart) return res.status(200).json(userCart);
+    if (!guestCart) return res.status(404).json({ message: "Guest cart not found" });
 
-    if (!guestCart) {
+    // A guestId that already belongs to another account is not a guest cart.
+    if (guestCart.user && guestCart.user.toString() !== userId.toString()) {
       return res.status(404).json({ message: "Guest cart not found" });
     }
 
     if (userCart) {
-      guestCart.products.forEach((guestItem) => {
-        const index = userCart.products.findIndex(
-          (p) =>
-            p.productId.toString() === guestItem.productId.toString() &&
-            p.size === guestItem.size &&
-            (p.color || "") === (guestItem.color || "")
-        );
+      if (guestCart._id.equals(userCart._id)) return res.status(200).json(userCart);
 
+      guestCart.products.forEach((guestItem) => {
+        const index = userCart.products.findIndex((p) =>
+          sameLine(p, guestItem.productId, guestItem.size, guestItem.color)
+        );
         if (index > -1) {
           userCart.products[index].quantity += guestItem.quantity;
         } else {
@@ -214,26 +203,19 @@ router.post("/merge", protect, async (req, res) => {
         }
       });
 
-      userCart.totalPrice = userCart.products.reduce(
-        (acc, item) => acc + item.price * item.quantity,
-        0
-      );
-
+      recalculateTotal(userCart);
       await userCart.save();
       await Cart.findByIdAndDelete(guestCart._id);
-
       return res.status(200).json(userCart);
     }
 
-    // No user cart → convert guest cart to user cart
+    // No user cart: the guest cart becomes the user's cart.
     guestCart.user = userId;
     guestCart.guestId = undefined;
     await guestCart.save();
-
-    res.status(200).json(guestCart);
+    return res.status(200).json(guestCart);
   } catch (error) {
-    console.error("Error merging carts:", error);
-    res.status(500).json({ message: "Server error" });
+    return sendError(res, error, "Error merging carts");
   }
 });
 

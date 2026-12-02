@@ -1,162 +1,108 @@
 const express = require('express');
 const User = require('../models/user');
-const jwt = require('jsonwebtoken'); // Add this line
 const { protect, admin } = require('../middleware/authMiddleware');
+const { isEmail, isNonEmptyString, validateIdParam } = require('../utils/validation');
+const { signToken } = require('../utils/token');
+const { sendError } = require('../utils/http');
 
 const router = express.Router();
+router.param('id', validateIdParam);
 
-// @route GET /api/admin/users
-// @desc Get all users (Admin only)
+const MIN_PASSWORD_LENGTH = 6;
+
+const publicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role });
+
+// @route GET /api/users
+// @desc Get all users
 // @access Private/Admin
 router.get('/', protect, admin, async (req, res) => {
     try {
-    let users = await User.find({});
-    // Map users to include id field
-    const usersWithId = users.map(user => ({
-        id: user._id.toString(),
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt
-    }));
-    res.json(usersWithId);
+        const users = await User.find({}).select('-password');
+        return res.json(
+            users.map((user) => ({
+                id: user._id.toString(),
+                _id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                createdAt: user.createdAt,
+                updatedAt: user.updatedAt,
+            }))
+        );
     } catch (error) {
-    console.error('Error fetching users:', error);
-    res.status(500).json({ message: 'Server error' });
+        return sendError(res, error, 'Error fetching users');
     }
 });
 
-// Route to register a new user
 // @route POST /api/users/register
-// @desc Register a new user
+// @desc Register a new customer account
 // @access Public
-
 router.post('/register', async (req, res) => {
-    const { name, email, password} = req.body;  // Destructure user details from request body
+    const { name, email, password } = req.body || {};
+
+    if (!isNonEmptyString(name, 100)) return res.status(400).json({ message: 'Name is required' });
+    if (!isEmail(email)) return res.status(400).json({ message: 'A valid email address is required' });
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH || password.length > 128) {
+        return res.status(400).json({ message: `Password must be ${MIN_PASSWORD_LENGTH} to 128 characters` });
+    }
 
     try {
-        // Register user logic goes here
-        let user = await User.findOne({ email });
-        if (user) 
-         return res.status(400).json({ message: 'User already exists' });
-        
-        user = new User({ name, email, password });     // Create new user instance
+        const existing = await User.findOne({ email });
+        if (existing) return res.status(400).json({ message: 'User already exists' });
+
+        // role is deliberately not taken from the request: new accounts are customers.
+        const user = new User({ name, email, password });
         await user.save();
 
-       // Create JWT Payload
-         const payload = {
-            user: {
-                id: user.id,
-                role: user.role
-            }
-        };
-
-        // Sign and return the token along with user info
-        jwt.sign(
-            payload, 
-            process.env.JWT_SECRET,
-            { expiresIn: '40000h' },
-            (err, token) => {
-                if (err) throw err;
-
-                // Send the user and token in response 
-                res.status(201).json({
-                    user: {
-                        id: user.id,
-                        name: user.name,
-                        email: user.email,
-                        role: user.role
-         },
-         token,
-            });
-    }
-);
-
+        return res.status(201).json({ user: publicUser(user), token: signToken(user) });
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ message: 'Server error' });
+        return sendError(res, error, 'Error registering user');
     }
 });
-
 
 // @route POST /api/users/login
 // @desc Authenticate user and get token
 // @access Public
 router.post('/login', async (req, res) => {
-    const { email, password } = req.body;
-    
-    try {
-        // Find user by email
-        let user = await User.findOne({ email });
+    const { email, password } = req.body || {};
 
-        if (!user) { return res.status(400).json({ message: 'Invalid credentials' }); }
-        const isMatch = await user.matchPassword(password);
-
-        if (!isMatch) { return res.status(400).json({ message: 'Invalid credentials' }); }
-
-         // Create JWT Payload
-         const payload = {
-            user: {
-                id: user.id,
-                role: user.role
-            }
-        };
-
-        // Sign and return the token along with user info
-        jwt.sign(
-            payload, 
-            process.env.JWT_SECRET,
-            { expiresIn: '40h' },
-            (err, token) => {
-                if (err) throw err;
-
-                // Send the user and token in response 
-                res.json({
-                    user: {
-                        id: user.id,
-                        name: user.name,
-                        email: user.email,
-                        role: user.role
-         },
-         token,
-            });
+    // Rejecting non-strings also blocks operator injection such as {"email": {"$ne": null}}.
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
+        return res.status(400).json({ message: 'Invalid credentials' });
     }
-);
 
+    try {
+        const user = await User.findOne({ email });
+        if (!user || !(await user.matchPassword(password))) {
+            return res.status(400).json({ message: 'Invalid credentials' });
+        }
+
+        return res.json({ user: publicUser(user), token: signToken(user) });
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ message: 'Server error' });
+        return sendError(res, error, 'Error logging in');
     }
 });
-
 
 // @route GET /api/users/profile
-// @desc Get logged-in user profile (Protected route)
+// @desc Get logged-in user profile
 // @access Private
-router.get('/profile',protect, async (req, res) => {
-    // In a real application, you would use middleware to verify the JWT token
-    // and extract user information from it. Here, we assume the user is authenticated.
-res.json({  user: req.user });
+router.get('/profile', protect, (req, res) => {
+    res.json({ user: req.user });
 });
 
-// @route DELETE /api/admin/users/:id
-// @desc Delete a user (Admin only)
+// @route DELETE /api/users/:id
+// @desc Delete a user
 // @access Private/Admin
 router.delete('/:id', protect, admin, async (req, res) => {
-  try {
-    const user = await User.findById(req.params.id);
-    if(user) {
+    try {
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
         await user.deleteOne();
-        res.json({ message: 'User deleted successfully', id: req.params.id });
-    } else {
-        res.status(404).json({ message: 'User not found' });
+        return res.json({ message: 'User deleted successfully', id: req.params.id });
+    } catch (error) {
+        return sendError(res, error, 'Error deleting user');
     }
-  } catch (error) {
-    console.error('Error deleting user:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
 });
 
 module.exports = router;
